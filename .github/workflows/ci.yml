@@ -1,0 +1,24 @@
+name: Cross platform regression
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y verilator g++ make gcc-riscv64-unknown-elf qemu-system-misc
+      - run: |
+          gcc -Iinclude -c tests/regression.c -o regression.o
+          g++ -Iinclude platform/host.cpp regression.o -o native
+          ./native > native.log
+          verilator --cc --exe --build -Wall --top-module bank rtl/bank.sv platform/host.cpp -CFLAGS "-DRTL -I$(pwd)/include" -LDFLAGS "$(pwd)/regression.o"
+          ./obj_dir/Vbank > rtl.log
+          riscv64-unknown-elf-gcc -Iinclude -march=rv64imac -mabi=lp64 -mcmodel=medany -msmall-data-limit=0 -ffreestanding -fno-builtin -nostdlib -O2 -Wl,--no-relax -T platform/link.ld platform/start.S platform/qemu.c tests/regression.c -o qemu.elf
+          timeout 20 qemu-system-riscv64 -machine virt -bios none -nographic -kernel qemu.elf > qemu.log 2>&1
+          for f in native rtl qemu; do cat "$f.log"; grep -Fx 'PASS: 1024 writes, 1152 reads, 2 resets' "$f.log"; done
+          printf '{"platforms_passed":3,"writes_per_platform":1024,"reads_per_platform":1152,"resets_per_platform":2,"word_addresses":64}\n' > coverage.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: regression-coverage
+          path: |
+            *.log
+            coverage.json
